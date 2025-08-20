@@ -1,0 +1,4 @@
+[toolchain]
+channel = "nightly-2024-04-25"
+components = ["rust-src", "rust-std", "rustc", "cargo"]
+targets = ["wasm32-unknown-unknown"]
