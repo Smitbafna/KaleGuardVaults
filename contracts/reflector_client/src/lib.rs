@@ -212,5 +212,79 @@ impl ReflectorClientContract {
         
         outcome
     }
+    
+ 
+   
+    
+    
+    fn recalculate_price(env: &Env, token_symbol: Symbol) -> i128 {
+   
+        let oracle_prices_key = Symbol::new(env, "oracle_prices");
+        let oracle_prices: Map<Address, Map<Symbol, i128>> = env
+            .storage()
+            .persistent()
+            .get(&oracle_prices_key)
+            .unwrap_or_else(|| Map::new(env));
+            
+        let mut sum = 0i128;
+        let mut count = 0i128;
+        
+       
+        for (_, token_prices) in oracle_prices.iter() {
+            if let Some(price) = token_prices.get(token_symbol.clone()) {
+                sum = sum + price;
+                count = count + 1i128;
+            }
+        }
+        
+        let aggregated_price = if count > 0i128 {
+            sum / count
+        } else {
+           
+            0i128
+        };
+        
+ 
+        let oracle_price = Self::get_reflector_price(&env, token_symbol.clone()).unwrap_or(0);
+        
+       
+        let prices_key = Symbol::new(env, "token_prices");
+        let mut prices: Map<Symbol, i128> = env
+            .storage()
+            .persistent()
+            .get(&prices_key)
+            .unwrap_or_else(|| Map::new(env));
+            
+        prices.set(token_symbol.clone(), oracle_price.clone());
+        env.storage().persistent().set(&prices_key, &prices);
+        
+        let token_history_key = Symbol::new(env, "token_history");
+        let mut token_history: Map<Symbol, Map<Symbol, i128>> = env
+            .storage()
+            .persistent()
+            .get(&token_history_key)
+            .unwrap_or_else(|| Map::new(env));
+            
+       
+        let mut price_entries = token_history
+            .get(token_symbol.clone())
+            .unwrap_or_else(|| Map::new(env));
+            
+        
+        let ts_key = Symbol::new(env, "timestamp");
+        let timestamp = env.ledger().timestamp();
+        
+      
+        price_entries.set(ts_key, timestamp as i128);
+        price_entries.set(Symbol::new(env, "price"), oracle_price.clone());
+        
+        token_history.set(token_symbol.clone(), price_entries);
+        env.storage().persistent().set(&token_history_key, &token_history);
+        
+        oracle_price
+    }
 
+    pub fn ping(env: Env) -> String {
+        String::from_str(&env, "ReflectorClient is alive!")
+    }
 }
