@@ -214,7 +214,182 @@ impl ReflectorClientContract {
     }
     
  
+    pub fn update_oracle_sources(env: Env, admin: Address, sources: Vec<Address>, add: bool) -> Vec<Address> {
+      
+        admin.require_auth();
+        
+       
+        let admin_key = Symbol::new(&env, "admin");
+        let authorized_admin = env
+            .storage()
+            .persistent()
+            .get(&admin_key)
+            .unwrap_or_else(|| {
+                let admin_string = String::from_str(&env, "admin");
+                Address::from_string(&admin_string)
+            });
+            
+        if admin != authorized_admin {
+            panic!("Unauthorized admin");
+        }
+        
+       
+        let oracle_key = Symbol::new(&env, "oracle_sources");
+        let mut current_sources: Vec<Address> = env
+            .storage()
+            .persistent()
+            .get(&oracle_key)
+            .unwrap_or_else(|| Vec::new(&env));
+        
+        if add {
+          
+            for i in 0..sources.len() {
+                let new_source = sources.get(i).unwrap();
+                let mut exists = false;
+                
+                for j in 0..current_sources.len() {
+                    if current_sources.get(j).unwrap() == new_source {
+                        exists = true;
+                        break;
+                    }
+                }
+                
+                if !exists {
+                    current_sources.push_back(new_source);
+                }
+            }
+        } else {
+           
+            let mut updated_sources = Vec::new(&env);
+            
+            for i in 0..current_sources.len() {
+                let source = current_sources.get(i).unwrap();
+                let mut should_remove = false;
+                
+                for j in 0..sources.len() {
+                    if source == sources.get(j).unwrap() {
+                        should_remove = true;
+                        break;
+                    }
+                }
+                
+                if !should_remove {
+                    updated_sources.push_back(source);
+                }
+            }
+            
+            current_sources = updated_sources;
+        }
+        
+    
+        env.storage().persistent().set(&oracle_key, &current_sources);
+        
+        current_sources
+    }
+    
+
+    pub fn set_update_interval(env: Env, admin: Address, interval: i128) -> i128 {
+       
+        admin.require_auth();
+        
+    
+        let admin_key = Symbol::new(&env, "admin");
+        let authorized_admin = env
+            .storage()
+            .persistent()
+            .get(&admin_key)
+            .unwrap_or_else(|| {
+                let admin_string = String::from_str(&env, "admin");
+                Address::from_string(&admin_string)
+            });
+            
+        if admin != authorized_admin {
+            panic!("Unauthorized admin");
+        }
+        
+       
+        if interval < 1i128 {
+            panic!("Update interval must be at least 1 ledger");
+        }
+     
+        let interval_key = Symbol::new(&env, "update_interval");
+        env.storage().persistent().set(&interval_key, &interval);
+        
+        interval
+    }
+    
    
+    pub fn submit_price(env: Env, oracle: Address, token_symbol: Symbol, price: i128) -> i128 {
+     
+        oracle.require_auth();
+        
+     
+        let oracle_key = Symbol::new(&env, "oracle_sources");
+        let oracle_sources: Vec<Address> = env
+            .storage()
+            .persistent()
+            .get(&oracle_key)
+            .unwrap_or_else(|| Vec::new(&env));
+            
+        let mut is_authorized = false;
+        for i in 0..oracle_sources.len() {
+            if oracle_sources.get(i).unwrap() == oracle {
+                is_authorized = true;
+                break;
+            }
+        }
+        
+        if !is_authorized {
+            panic!("Unauthorized oracle source");
+        }
+        
+        let last_update_key = Symbol::new(&env, "last_update");
+        let mut last_updates: Map<Address, i128> = env
+            .storage()
+            .persistent()
+            .get(&last_update_key)
+            .unwrap_or_else(|| Map::new(&env));
+            
+        let current_ledger = env.ledger().sequence();
+        let last_update = last_updates
+            .get(oracle.clone())
+            .unwrap_or_else(|| 0i128);
+            
+       
+        let interval_key = Symbol::new(&env, "update_interval");
+        let interval = env
+            .storage()
+            .persistent()
+            .get(&interval_key)
+            .unwrap_or_else(|| 5i128); 
+            
+        if (current_ledger as i128) - last_update < interval {
+            panic!("Update too frequent");
+        }
+        
+    
+        let oracle_prices_key = Symbol::new(&env, "oracle_prices");
+        let mut oracle_prices: Map<Address, Map<Symbol, i128>> = env
+            .storage()
+            .persistent()
+            .get(&oracle_prices_key)
+            .unwrap_or_else(|| Map::new(&env));
+            
+        let mut token_prices = oracle_prices
+            .get(oracle.clone())
+            .unwrap_or_else(|| Map::new(&env));
+            
+        token_prices.set(token_symbol.clone(), price.clone());
+        oracle_prices.set(oracle.clone(), token_prices);
+        env.storage().persistent().set(&oracle_prices_key, &oracle_prices);
+        
+       
+        last_updates.set(oracle.clone(), current_ledger as i128);
+        env.storage().persistent().set(&last_update_key, &last_updates);
+        
+       
+        Self::recalculate_price(&env, token_symbol)
+    }
     
     
     fn recalculate_price(env: &Env, token_symbol: Symbol) -> i128 {
