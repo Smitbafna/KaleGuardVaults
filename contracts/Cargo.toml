@@ -1,0 +1,9 @@
+[workspace]
+members = [
+    "vault",
+    "pension_hoard",
+    "wager_market",
+    "reflector_client",
+    "lending_pool"
+]
+ resolver = "2"
