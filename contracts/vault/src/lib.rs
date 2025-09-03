@@ -317,7 +317,127 @@ impl KaleVaultContract {
         result
     }
 
+    pub fn adjust_yield(env: Env, farmer: Address, adjustment: i128) -> i128 {
+  
+        let caller = env.current_contract_address();
+        let authorized_wagers_key = Symbol::new(&env, "authorized_wagers");
+        let authorized_wagers: Vec<Address> = env
+            .storage()
+            .persistent()
+            .get(&authorized_wagers_key)
+            .unwrap_or_else(|| Vec::new(&env));
+            
+        let mut is_authorized = false;
+        for i in 0..authorized_wagers.len() {
+            if authorized_wagers.get(i).unwrap() == caller {
+                is_authorized = true;
+                break;
+            }
+        }
+        
+        if !is_authorized {
+            panic!("Unauthorized wager contract");
+        }
+        
+        
+        Self::update_share_balance(&env, farmer, adjustment)
+    }
+    
+    fn update_share_balance(env: &Env, farmer: Address, adjustment: i128) -> i128 {
+        
+        let yield_balances_key = Symbol::new(env, "yield_balances");
+        let mut yield_balances: Map<Address, i128> = env
+            .storage()
+            .persistent()
+            .get(&yield_balances_key)
+            .unwrap_or_else(|| Map::new(env));
+            
+        let current_yield = yield_balances
+            .get(farmer.clone())
+            .unwrap_or_else(|| 0i128);
+            
+        let new_yield = current_yield + adjustment.clone();
+        yield_balances.set(farmer.clone(), new_yield.clone());
+        env.storage().persistent().set(&yield_balances_key, &yield_balances);
+        
+    
+        let wager_history_key = Symbol::new(env, "wager_history");
+        let mut wager_history: Map<Symbol, Map<Address, i128>> = env
+            .storage()
+            .persistent()
+            .get(&wager_history_key)
+            .unwrap_or_else(|| Map::new(env));
+            
+        let timestamp = env.ledger().timestamp();
+        let time_key = Self::timestamp_to_symbol(env, timestamp);
+        
+        let mut time_entry: Map<Address, i128> = wager_history
+            .get(time_key.clone())
+            .unwrap_or_else(|| Map::new(env));
+            
+        time_entry.set(farmer, adjustment.clone());
+        wager_history.set(time_key, time_entry);
+        env.storage().persistent().set(&wager_history_key, &wager_history);
+        
+        new_yield
+    }
+    
+
+    pub fn supply_liquidity(env: Env, lending_pool: Address, amount: i128) -> i128 {
+        
+        let admin = env
+            .storage()
+            .persistent()
+            .get(&Symbol::new(&env, "admin"))
+            .unwrap_or_else(|| panic!("Admin not configured"));
+            
+        if env.current_contract_address() != admin {
+            panic!("Only admin can supply liquidity");
+        }
+        
    
+        let token_key = Symbol::new(&env, "token");
+        let token_address: Address = env
+            .storage()
+            .persistent()
+            .get(&token_key)
+            .unwrap_or_else(|| 
+                panic!("Token address not configured")
+            );
+        
+        let token_client = TokenClient::new(&env, &token_address);
+        
+
+        token_client.transfer(
+            &env.current_contract_address(), 
+            &lending_pool, 
+            &amount
+        );
+        
+        let interest: i128 = env.invoke_contract(
+            &lending_pool,
+            &Symbol::new(&env, "supply_liquidity"),
+            Vec::from_array(&env, [
+                env.current_contract_address().into_val(&env),
+                amount.into_val(&env)
+            ])
+        );
+        
+
+        let lending_history_key = Symbol::new(&env, "lending_history");
+        let mut lending_history: Map<Symbol, i128> = env
+            .storage()
+            .persistent()
+            .get(&lending_history_key)
+            .unwrap_or_else(|| Map::new(&env));
+            
+        let timestamp = env.ledger().timestamp();
+        let ts_key = Self::timestamp_to_symbol(&env, timestamp);
+        lending_history.set(ts_key, amount.clone());
+        env.storage().persistent().set(&lending_history_key, &lending_history);
+        
+        interest
+    }
     
     pub fn compound_into_value(env: Env, _farmer: Address, interest: i128) -> i128 {
 
